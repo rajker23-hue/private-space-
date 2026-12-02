@@ -14,10 +14,31 @@ import com.privatespace.vault.*
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+import android.os.Handler
+import android.os.Looper
 import javax.crypto.Cipher
 
 class MainActivity : FlutterFragmentActivity() {
     private lateinit var vault: VaultManager
+    private val io = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+
+    /** Runs slow work (PBKDF2, file crypto) off the UI thread so the app never freezes. */
+    private fun async(res: MethodChannel.Result, work: () -> Any?) {
+        io.execute {
+            try {
+                val r = work()
+                ui.post { res.success(r) }
+            } catch (e: BadPinException) {
+                ui.post { res.error("BAD_PIN", "Wrong PIN", e.attemptsLeft) }
+            } catch (e: LockedOutException) {
+                ui.post { res.error("LOCKED_OUT", "Too many attempts", e.untilMs) }
+            } catch (e: Exception) {
+                ui.post { res.error("ERROR", e.message, null) }
+            }
+        }
+    }
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { vault.lock() }
@@ -65,12 +86,12 @@ class MainActivity : FlutterFragmentActivity() {
                             "biometricAvailable" to bioAvailable(),
                             "lockedUntilMs" to vault.lockedUntilMs,
                             "autoLockMs" to vault.autoLockMs))
-                        "setup" -> { vault.setup(call.argument<String>("pin")!!.toCharArray()); res.success(true) }
-                        "unlockPin" -> { vault.unlockWithPin(call.argument<String>("pin")!!.toCharArray()); res.success(true) }
+                        "setup" -> { val pin = call.argument<String>("pin")!!.toCharArray(); async(res) { vault.setup(pin); true } }
+                        "unlockPin" -> { val pin = call.argument<String>("pin")!!.toCharArray(); async(res) { vault.unlockWithPin(pin); true } }
                         "changePin" -> {
-                            vault.changePin(call.argument<String>("old")!!.toCharArray(),
-                                            call.argument<String>("new")!!.toCharArray())
-                            res.success(true)
+                            val o = call.argument<String>("old")!!.toCharArray()
+                            val n = call.argument<String>("new")!!.toCharArray()
+                            async(res) { vault.changePin(o, n); true }
                         }
                         "lock" -> { vault.lock(); res.success(true) }
                         "setAutoLockMs" -> { vault.autoLockMs = call.argument<Number>("ms")!!.toLong(); res.success(true) }
@@ -86,8 +107,8 @@ class MainActivity : FlutterFragmentActivity() {
                                 { m -> res.error("BIO_CANCELLED", m, null) })
                         }
                         "disableBiometric" -> { vault.disableBiometric(); res.success(true) }
-                        "put" -> { vault.put(call.argument<String>("name")!!, call.argument<ByteArray>("data")!!); res.success(true) }
-                        "get" -> res.success(vault.get(call.argument<String>("name")!!))
+                        "put" -> { val nm = call.argument<String>("name")!!; val d = call.argument<ByteArray>("data")!!; async(res) { vault.put(nm, d); true } }
+                        "get" -> { val nm = call.argument<String>("name")!!; async(res) { vault.get(nm) } }
                         "delete" -> { vault.delete(call.argument<String>("name")!!); res.success(true) }
                         else -> res.notImplemented()
                     }
