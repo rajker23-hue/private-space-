@@ -36,6 +36,8 @@ jobs:
           assert 'android:name=".MainActivity"' in s
           s = s.replace('android:name=".MainActivity"', 'android:name="com.privatespace.MainActivity"')
           s = s.replace('<application', '<uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application android:allowBackup="false"', 1)
+          s = s.replace('</application>', '    <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false"/>\n    </application>', 1)
+          assert 'EnableImpeller' in s
           open(p, 'w').write(s)
           done = False
           for f in ('build.gradle.kts', 'build.gradle'):
@@ -53,10 +55,10 @@ jobs:
               done = True
           assert done, 'no gradle file found'
           PY
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: app
-        run: flutter build apk --debug
+        run: flutter build apk --release --no-shrink
       - uses: actions/upload-artifact@v4
         with:
           name: private-space-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
